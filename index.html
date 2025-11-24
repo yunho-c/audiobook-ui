@@ -1,0 +1,296 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { Play, Pause, SkipBack, SkipForward, Settings, Moon, Sun, Type, Volume2 } from 'lucide-react';
+
+/**
+ * MOCK DATA GENERATOR
+ * This helps create a "subtitle-like" structure with timestamps based on word count.
+ */
+const generateAudioData = (text) => {
+  const wordsPerMinute = 150;
+  const charsPerSecond = (wordsPerMinute * 5) / 60; // rough approximation
+  
+  let currentTime = 0;
+  const sentences = text.match(/[^.!?]+[.!?]+/g) || [text];
+  
+  return sentences.map((sentenceText, sIndex) => {
+    const rawWords = sentenceText.trim().split(/\s+/);
+    const sentenceStart = currentTime;
+    
+    const words = rawWords.map((wordText, wIndex) => {
+      // Heuristic: longer words take longer to say. Punctuation adds pauses.
+      let duration = Math.max(0.3, wordText.length * 0.08);
+      if (wordText.includes(',')) duration += 0.2;
+      if (wordText.match(/[.!?]/)) duration += 0.5;
+      
+      const wordStart = currentTime;
+      currentTime += duration;
+      
+      return {
+        text: wordText,
+        start: wordStart,
+        end: currentTime,
+        id: `s${sIndex}-w${wIndex}`
+      };
+    });
+
+    return {
+      id: `s${sIndex}`,
+      text: sentenceText.trim(),
+      start: sentenceStart,
+      end: currentTime,
+      words: words
+    };
+  });
+};
+
+const SAMPLE_TEXT = `In the year 1878 I took my degree of Doctor of Medicine of the University of London, and proceeded to Netley to go through the course prescribed for surgeons in the army. Having completed my studies there, I was duly attached to the Fifth Northumberland Fusiliers as Assistant Surgeon. The regiment was stationed in India at that time, and before I could join it, the second Afghan war had broken out. On landing at Bombay, I learned that my corps had advanced through the passes, and was already deep in the enemy's country. I followed, however, with many other officers who were in the same situation as myself, and succeeded in reaching Candahar in safety, where I found my regiment, and at once entered upon my new duties. The campaign brought honours and promotion to many, but for me it had nothing but misfortune and disaster. I was removed from my brigade and attached to the Berkshires, with whom I served at the fatal battle of Maiwand. There I was struck on the shoulder by a Jezail bullet, which shattered the bone and grazed the subclavian artery. I should have fallen into the hands of the murderous Ghazis had it not been for the devotion and courage shown by Murray, my orderly, who threw me across a pack-horse, and succeeded in bringing me safely to the British lines.`;
+
+export default function AudiobookPlayer() {
+  // --- State ---
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [playbackSpeed, setPlaybackSpeed] = useState(1);
+  const [fontSize, setFontSize] = useState(18);
+  const [isDarkMode, setIsDarkMode] = useState(true);
+  const [showSettings, setShowSettings] = useState(false);
+
+  // --- Data Preparation ---
+  const data = useMemo(() => generateAudioData(SAMPLE_TEXT), []);
+  const totalDuration = data[data.length - 1].end;
+
+  // --- Refs ---
+  const scrollContainerRef = useRef(null);
+  const activeSentenceRef = useRef(null);
+  const animationFrameRef = useRef();
+  const lastTimeRef = useRef();
+
+  // --- Playback Logic ---
+  const animate = (time) => {
+    if (lastTimeRef.current != undefined) {
+      const deltaTime = (time - lastTimeRef.current) / 1000;
+      setCurrentTime((prev) => {
+        let nextTime = prev + deltaTime * playbackSpeed;
+        if (nextTime >= totalDuration) {
+          setIsPlaying(false);
+          return 0; // Loop or stop
+        }
+        return nextTime;
+      });
+    }
+    lastTimeRef.current = time;
+    if (isPlaying) {
+      animationFrameRef.current = requestAnimationFrame(animate);
+    }
+  };
+
+  useEffect(() => {
+    if (isPlaying) {
+      lastTimeRef.current = performance.now();
+      animationFrameRef.current = requestAnimationFrame(animate);
+    } else {
+      cancelAnimationFrame(animationFrameRef.current);
+      lastTimeRef.current = undefined;
+    }
+    return () => cancelAnimationFrame(animationFrameRef.current);
+  }, [isPlaying, playbackSpeed, totalDuration]);
+
+  // --- Auto-Scroll Logic ---
+  // We want to scroll when the active sentence changes
+  const activeSentenceIndex = data.findIndex(
+    (s) => currentTime >= s.start && currentTime < s.end
+  );
+
+  useEffect(() => {
+    if (activeSentenceRef.current && isPlaying) {
+      activeSentenceRef.current.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }
+  }, [activeSentenceIndex, isPlaying]);
+
+  // --- Helpers ---
+  const handleSeek = (e) => {
+    const seekTime = parseFloat(e.target.value);
+    setCurrentTime(seekTime);
+  };
+
+  const handleSentenceClick = (startTime) => {
+    setCurrentTime(startTime);
+    setIsPlaying(true);
+  };
+
+  const skip = (seconds) => {
+    setCurrentTime((prev) => Math.min(Math.max(prev + seconds, 0), totalDuration));
+  };
+
+  const formatTime = (seconds) => {
+    const m = Math.floor(seconds / 60);
+    const s = Math.floor(seconds % 60);
+    return `${m}:${s.toString().padStart(2, '0')}`;
+  };
+
+  // --- Styles ---
+  const theme = isDarkMode 
+    ? "bg-slate-900 text-slate-100" 
+    : "bg-orange-50 text-slate-900";
+    
+  const accentColor = isDarkMode ? "text-cyan-400" : "text-orange-600";
+  const highlightBg = isDarkMode ? "bg-cyan-900/30" : "bg-orange-200/50";
+  const wordHighlight = isDarkMode ? "bg-cyan-500/20 text-cyan-200 shadow-[0_0_10px_rgba(34,211,238,0.2)]" : "bg-orange-400/30 text-orange-900";
+
+  return (
+    <div className={`h-screen w-full flex flex-col font-sans transition-colors duration-300 ${theme} overflow-hidden`}>
+      
+      {/* HEADER */}
+      <header className={`flex items-center justify-between px-6 py-4 border-b ${isDarkMode ? 'border-slate-800' : 'border-orange-200'}`}>
+        <div className="flex items-center gap-3">
+          <div className={`p-2 rounded-xl ${isDarkMode ? 'bg-cyan-500/10' : 'bg-orange-500/10'}`}>
+            <Volume2 className={`w-6 h-6 ${accentColor}`} />
+          </div>
+          <div>
+            <h1 className="text-lg font-bold leading-tight">A Study in Scarlet</h1>
+            <p className={`text-xs font-medium ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>Arthur Conan Doyle</p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button 
+            onClick={() => setIsDarkMode(!isDarkMode)}
+            className={`p-2 rounded-full hover:bg-opacity-10 hover:bg-slate-500 transition-all`}
+          >
+            {isDarkMode ? <Sun size={20} /> : <Moon size={20} />}
+          </button>
+          <button 
+            onClick={() => setShowSettings(!showSettings)}
+            className={`p-2 rounded-full hover:bg-opacity-10 hover:bg-slate-500 transition-all ${showSettings ? 'bg-slate-500/20' : ''}`}
+          >
+            <Settings size={20} />
+          </button>
+        </div>
+      </header>
+
+      {/* SETTINGS PANEL */}
+      {showSettings && (
+        <div className={`px-6 py-4 grid gap-4 border-b animate-in slide-in-from-top-2 ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-orange-200'}`}>
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium flex items-center gap-2"><Type size={16}/> Font Size</span>
+            <input 
+              type="range" 
+              min="14" max="32" 
+              value={fontSize} 
+              onChange={(e) => setFontSize(Number(e.target.value))}
+              className="w-32 h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-cyan-500"
+            />
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium">Playback Speed</span>
+            <div className="flex gap-1 bg-slate-500/10 p-1 rounded-lg">
+              {[0.75, 1, 1.25, 1.5, 2].map(speed => (
+                <button
+                  key={speed}
+                  onClick={() => setPlaybackSpeed(speed)}
+                  className={`px-3 py-1 text-xs font-bold rounded-md transition-all ${playbackSpeed === speed ? (isDarkMode ? 'bg-cyan-600 text-white' : 'bg-orange-500 text-white') : 'hover:bg-slate-500/10'}`}
+                >
+                  {speed}x
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TEXT CONTENT AREA */}
+      <main className="flex-1 overflow-y-auto relative p-6 md:px-20 lg:px-40 scroll-smooth" ref={scrollContainerRef}>
+        <div className="max-w-3xl mx-auto pb-40" style={{ fontSize: `${fontSize}px`, lineHeight: '1.8' }}>
+          {data.map((sentence, sIndex) => {
+            const isSentenceActive = currentTime >= sentence.start && currentTime < sentence.end;
+            
+            return (
+              <span 
+                key={sentence.id}
+                ref={isSentenceActive ? activeSentenceRef : null}
+                onClick={() => handleSentenceClick(sentence.start)}
+                className={`
+                  inline cursor-pointer transition-all duration-300 rounded-lg py-1 px-1 box-decoration-clone
+                  ${isSentenceActive ? highlightBg : 'hover:bg-slate-500/5'}
+                  ${!isSentenceActive && isPlaying ? 'opacity-60 blur-[0.3px]' : 'opacity-100'}
+                `}
+              >
+                {sentence.words.map((word, wIndex) => {
+                  const isWordActive = currentTime >= word.start && currentTime < word.end;
+                  return (
+                    <span 
+                      key={word.id} 
+                      className={`
+                        inline-block rounded px-0.5 transition-colors duration-100
+                        ${isWordActive ? wordHighlight : ''}
+                        ${isWordActive ? 'font-semibold scale-105 transform' : ''}
+                      `}
+                    >
+                      {word.text}{' '}
+                    </span>
+                  );
+                })}
+              </span>
+            );
+          })}
+        </div>
+      </main>
+
+      {/* FLOATING CONTROLS FOOTER */}
+      <footer className="absolute bottom-0 left-0 right-0 p-6 bg-gradient-to-t from-black/20 to-transparent pointer-events-none">
+        <div className={`mx-auto max-w-2xl pointer-events-auto rounded-2xl shadow-2xl backdrop-blur-xl border border-white/10 ${isDarkMode ? 'bg-slate-900/90' : 'bg-white/90'} p-4`}>
+          
+          {/* Progress Bar */}
+          <div className="flex flex-col gap-2 mb-4">
+            <input
+              type="range"
+              min="0"
+              max={totalDuration}
+              step="0.1"
+              value={currentTime}
+              onChange={handleSeek}
+              className={`w-full h-1.5 rounded-lg appearance-none cursor-pointer ${isDarkMode ? 'bg-slate-700' : 'bg-slate-200'}`}
+              style={{
+                backgroundImage: `linear-gradient(to right, ${isDarkMode ? '#22d3ee' : '#ea580c'} ${(currentTime / totalDuration) * 100}%, transparent 0)`
+              }}
+            />
+            <div className={`flex justify-between text-xs font-mono font-medium ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+              <span>{formatTime(currentTime)}</span>
+              <span>{formatTime(totalDuration)}</span>
+            </div>
+          </div>
+
+          {/* Main Controls */}
+          <div className="flex items-center justify-center gap-8">
+            <button 
+              onClick={() => skip(-10)}
+              className={`p-2 rounded-full hover:bg-slate-500/10 transition-colors ${isDarkMode ? 'text-slate-300' : 'text-slate-600'}`}
+            >
+              <SkipBack size={24} />
+            </button>
+            
+            <button 
+              onClick={() => setIsPlaying(!isPlaying)}
+              className={`p-4 rounded-full shadow-lg hover:scale-105 active:scale-95 transition-all ${isDarkMode ? 'bg-cyan-500 text-white hover:bg-cyan-400' : 'bg-orange-500 text-white hover:bg-orange-400'}`}
+            >
+              {isPlaying ? (
+                <Pause size={32} fill="currentColor" />
+              ) : (
+                <Play size={32} fill="currentColor" className="ml-1" />
+              )}
+            </button>
+
+            <button 
+              onClick={() => skip(10)}
+              className={`p-2 rounded-full hover:bg-slate-500/10 transition-colors ${isDarkMode ? 'text-slate-300' : 'text-slate-600'}`}
+            >
+              <SkipForward size={24} />
+            </button>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}
